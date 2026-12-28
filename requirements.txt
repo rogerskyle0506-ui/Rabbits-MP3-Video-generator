@@ -1,0 +1,8 @@
+librosa>=0.10.2
+soundfile>=0.12.1
+audioread>=3.0.1
+numpy>=1.26.0
+opencv-python-headless>=4.10.0
+Pillow>=10.4.0
+faster-whisper>=1.0.3
+requests>=2.32.0
