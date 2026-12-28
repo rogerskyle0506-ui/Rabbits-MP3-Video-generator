@@ -1,0 +1,110 @@
+name: Build Static Image Music Video
+
+on:
+  push:
+    paths:
+      - "input/**"
+  workflow_dispatch:
+    inputs:
+      resolution:
+        description: "Video resolution"
+        required: false
+        default: "1280x720"
+        type: choice
+        options:
+          - "1280x720"
+          - "1920x1080"
+          - "1080x1080"
+      audio_mode:
+        description: "Audio mode (auto = untouched copy for MP3/M4A)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - "auto"
+          - "copy"
+          - "aac320"
+      pure_static:
+        description: "Pure static image only (no captions or equalizer, smallest file)"
+        required: false
+        default: false
+        type: boolean
+      disable_captions:
+        description: "Turn off lyric captions"
+        required: false
+        default: false
+        type: boolean
+      disable_equalizer:
+        description: "Turn off bottom equalizer bars"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  render-video:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg and system fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate compact full-length MP4 music videos
+        env:
+          RES: ${{ inputs.resolution || '1280x720' }}
+          AUDIO_MODE: ${{ inputs.audio_mode || 'auto' }}
+          PURE_STATIC: ${{ inputs.pure_static || 'false' }}
+          NO_CAPTIONS: ${{ inputs.disable_captions || 'false' }}
+          NO_EQUALIZER: ${{ inputs.disable_equalizer || 'false' }}
+        run: |
+          mkdir -p output
+          WIDTH="${RES%x*}"
+          HEIGHT="${RES#*x}"
+
+          EXTRA_ARGS=()
+          if [ "$PURE_STATIC" = "true" ]; then EXTRA_ARGS+=(--pure-static); fi
+          if [ "$NO_CAPTIONS" = "true" ]; then EXTRA_ARGS+=(--no-captions); fi
+          if [ "$NO_EQUALIZER" = "true" ]; then EXTRA_ARGS+=(--no-equalizer); fi
+
+          FOUND=0
+          while IFS= read -r -d '' audio_file; do
+            FOUND=1
+            base_name=$(basename "${audio_file%.*}")
+            echo "========================================"
+            echo "Processing: $audio_file"
+            echo "========================================"
+            python generate_video.py \
+              --input "$audio_file" \
+              --output "output/${base_name}.mp4" \
+              --width "$WIDTH" \
+              --height "$HEIGHT" \
+              --audio-mode "$AUDIO_MODE" \
+              "${EXTRA_ARGS[@]}"
+          done < <(find input -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.flac" \) -print0)
+
+          if [ "$FOUND" -eq 0 ]; then
+            echo "No audio files found in input/. Upload an MP3, WAV, M4A, or FLAC to input/ and run again."
+            exit 1
+          fi
+
+      - name: Upload MP4 videos as downloadable artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-videos-mp4
+          path: output/*.mp4
+          retention-days: 14
