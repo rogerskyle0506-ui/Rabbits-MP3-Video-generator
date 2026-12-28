@@ -1,0 +1,82 @@
+name: Auto Unzip Uploaded Archives
+
+on:
+  push:
+    paths:
+      - "*.zip"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.PAT || github.token }}
+
+      - name: Install unzip
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y unzip
+          fi
+
+      - name: Extract and overwrite files from ZIP archives
+        env:
+          HAS_PAT: ${{ secrets.PAT != '' }}
+        run: |
+          set -e
+          shopt -s nullglob
+          ZIPS=(*.zip)
+
+          if [ ${#ZIPS[@]} -eq 0 ]; then
+            echo "No .zip files found in the repository root."
+            exit 0
+          fi
+
+          for z in "${ZIPS[@]}"; do
+            echo "Extracting (overwrite mode): $z"
+            unzip -o "$z" -d .
+            rm -f "$z"
+          done
+
+          # Clean up common archive junk if present
+          rm -rf __MACOSX
+
+          # GitHub's default GITHUB_TOKEN cannot push changes to .github/workflows/
+          if [ "$HAS_PAT" != "true" ]; then
+            WF_CHANGES=$(git -c core.quotepath=false status --porcelain -uall .github/workflows 2>/dev/null || true)
+            if [ -n "$WF_CHANGES" ]; then
+              echo "WARNING: Default GITHUB_TOKEN cannot push files into .github/workflows/."
+              echo "Moving extracted workflow file(s) to pending-workflows/ so the rest of the repo updates cleanly."
+              mkdir -p pending-workflows
+              while IFS= read -r line; do
+                status="${line:0:2}"
+                filepath=$(printf '%s' "${line:3}" | sed 's/^"//; s/"$//')
+                if [ -f "$filepath" ]; then
+                  cp -f "$filepath" "pending-workflows/$(basename "$filepath")"
+                fi
+                if [[ "$status" == "??" ]]; then
+                  rm -f "$filepath"
+                else
+                  git checkout -- "$filepath" 2>/dev/null || true
+                fi
+              done <<< "$WF_CHANGES"
+            fi
+          fi
+
+      - name: Commit and push extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "Auto-unzip uploaded archive(s)"
+          git push
