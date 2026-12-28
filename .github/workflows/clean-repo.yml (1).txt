@@ -1,0 +1,53 @@
+name: Clean Repo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.PAT || github.token }}
+
+      - name: Wipe repository files
+        env:
+          HAS_PAT: ${{ secrets.PAT != '' }}
+        run: |
+          set -e
+          # Remove everything at repo root except .git and .github
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.github' -exec rm -rf {} +
+
+          # Clean non-workflow files inside .github if any
+          if [ -d ".github" ]; then
+            find .github -mindepth 1 -maxdepth 1 ! -name 'workflows' -exec rm -rf {} +
+          fi
+
+          # If a PAT is configured, also remove old workflows except unzip & clean-repo
+          if [ "$HAS_PAT" = "true" ] && [ -d ".github/workflows" ]; then
+            find .github/workflows -mindepth 1 -maxdepth 1 \
+              ! -iname '*unzip*.yml' \
+              ! -iname '*clean*repo*.yml' \
+              ! -iname 'repo.yml' \
+              -exec rm -rf {} +
+          else
+            echo "Keeping .github/workflows intact (default GITHUB_TOKEN cannot modify workflow files)."
+          fi
+
+      - name: Commit and push clean repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Repository is already clean."
+            exit 0
+          fi
+          git commit -m "Clean repository for fresh ZIP upload"
+          git push
